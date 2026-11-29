@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { saveResourceAssignment } from './resources';
 import type { Block } from '../blocks-types';
 import type { ResourceFormat } from '../library';
 
@@ -46,19 +47,24 @@ export async function getSentForResource(practitionerId: string, resourceId: str
 
 /** Envoie (ou renvoie) une fiche à plusieurs consultants avec un petit mot. */
 export async function sendFiche(practitionerId: string, resourceId: string, consultantIds: string[], message: string | null) {
-  const now = new Date().toISOString();
-  const rows = consultantIds.map((consultant_id) => ({
-    resource_id: resourceId,
-    consultant_id,
-    practitioner_id: practitionerId,
-    consultant_plan_id: null,
-    plan_section_key: null,
-    message,
-    read_at: null,
-    sent_at: now,
-  }));
-  const { error } = await supabase.from('resource_assignments').upsert(rows, { onConflict: 'resource_id,consultant_id' });
-  if (error) throw new Error('La fiche n’a pas pu être envoyée.');
+  try {
+    await Promise.all(
+      consultantIds.map((consultant_id) =>
+        saveResourceAssignment({
+          resource_id: resourceId,
+          consultant_id,
+          practitioner_id: practitionerId,
+          consultant_plan_id: null,
+          plan_section_key: null,
+          message,
+          resend: true,
+        })
+      )
+    );
+  } catch (e) {
+    console.error('sendFiche:', e);
+    throw new Error('La fiche n’a pas pu être envoyée.');
+  }
   await supabase.from('notifications').insert(
     consultantIds.map((consultant_id) => ({
       practitioner_id: practitionerId,

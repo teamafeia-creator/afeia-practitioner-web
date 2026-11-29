@@ -225,37 +225,64 @@ type AssignOptions = {
   message?: string;
 };
 
+/**
+ * Crée ou met à jour l'envoi d'une fiche à un consultant.
+ *
+ * Pas d'`upsert` : les index d'unicité de `resource_assignments` sont partiels
+ * (`WHERE consultant_plan_id IS NULL` / `IS NOT NULL`) et PostgreSQL refuse alors
+ * `ON CONFLICT (resource_id, consultant_id)` → chaque envoi échouait.
+ * On cherche l'envoi existant (même fiche, même consultant, même conseillancier) puis on
+ * le met à jour, sinon on l'insère. L'id existant est conservé (lien PDF stable).
+ */
+export async function saveResourceAssignment(row: {
+  resource_id: string;
+  consultant_id: string;
+  practitioner_id: string;
+  consultant_plan_id: string | null;
+  plan_section_key: string | null;
+  message: string | null;
+  /** Renvoi : remet la fiche en « non lue » avec une nouvelle date d'envoi. */
+  resend?: boolean;
+}): Promise<ResourceAssignment> {
+  const { resend, ...fields } = row;
+  let query = supabase
+    .from('resource_assignments')
+    .select('id')
+    .eq('resource_id', fields.resource_id)
+    .eq('consultant_id', fields.consultant_id);
+  query = fields.consultant_plan_id
+    ? query.eq('consultant_plan_id', fields.consultant_plan_id)
+    : query.is('consultant_plan_id', null);
+  const { data: existing, error: findError } = await query.maybeSingle();
+  if (findError) throw findError;
+
+  const values = resend ? { ...fields, read_at: null, sent_at: new Date().toISOString() } : fields;
+  const { data, error } = existing
+    ? await supabase.from('resource_assignments').update(values).eq('id', existing.id).select().single()
+    : await supabase.from('resource_assignments').insert(values).select().single();
+  if (error) throw error;
+  return data as ResourceAssignment;
+}
+
 export async function assignResourceToConsultant(
   resourceId: string,
   consultantId: string,
   practitionerId: string,
   options?: AssignOptions
 ): Promise<ResourceAssignment | null> {
-  const { data, error } = await supabase
-    .from('resource_assignments')
-    .upsert(
-      {
-        resource_id: resourceId,
-        consultant_id: consultantId,
-        practitioner_id: practitionerId,
-        consultant_plan_id: options?.consultant_plan_id ?? null,
-        plan_section_key: options?.plan_section_key ?? null,
-        message: options?.message ?? null,
-      },
-      {
-        onConflict: options?.consultant_plan_id
-          ? 'resource_id,consultant_id,consultant_plan_id'
-          : 'resource_id,consultant_id',
-      }
-    )
-    .select()
-    .single();
-
-  if (error) {
+  try {
+    return await saveResourceAssignment({
+      resource_id: resourceId,
+      consultant_id: consultantId,
+      practitioner_id: practitionerId,
+      consultant_plan_id: options?.consultant_plan_id ?? null,
+      plan_section_key: options?.plan_section_key ?? null,
+      message: options?.message ?? null,
+    });
+  } catch (error) {
     console.error('Error assigning resource:', error);
     return null;
   }
-  return data;
 }
 
 export async function getResourceAssignmentsForConsultant(
