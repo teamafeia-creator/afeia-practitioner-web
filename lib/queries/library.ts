@@ -1,5 +1,6 @@
 import { supabase } from '../supabase';
 import { saveResourceAssignment } from './resources';
+import { ficheAttachmentText } from '../fiches/share-link';
 import type { Block } from '../blocks-types';
 import type { ResourceFormat } from '../library';
 
@@ -45,37 +46,45 @@ export async function getSentForResource(practitionerId: string, resourceId: str
   }));
 }
 
-/** Envoie (ou renvoie) une fiche à plusieurs consultants avec un petit mot. */
-export async function sendFiche(practitionerId: string, resourceId: string, consultantIds: string[], message: string | null) {
-  try {
-    await Promise.all(
-      consultantIds.map((consultant_id) =>
-        saveResourceAssignment({
-          resource_id: resourceId,
+/**
+ * Envoie (ou renvoie) une fiche à plusieurs consultants.
+ * La fiche arrive dans la messagerie du consultant : le petit mot (facultatif) suivi du lien
+ * vers le PDF de la fiche. La route messages crée aussi la notification « Nouveau message ».
+ */
+export async function sendFiche(
+  practitionerId: string,
+  resource: { id: string; title: string },
+  consultantIds: string[],
+  message: string | null
+) {
+  const authToken = await token();
+  const failed: string[] = [];
+  await Promise.all(
+    consultantIds.map(async (consultant_id) => {
+      try {
+        const assignment = await saveResourceAssignment({
+          resource_id: resource.id,
           consultant_id,
           practitioner_id: practitionerId,
           consultant_plan_id: null,
           plan_section_key: null,
           message,
           resend: true,
-        })
-      )
-    );
-  } catch (e) {
-    console.error('sendFiche:', e);
-    throw new Error('La fiche n’a pas pu être envoyée.');
-  }
-  await supabase.from('notifications').insert(
-    consultantIds.map((consultant_id) => ({
-      practitioner_id: practitionerId,
-      consultant_id,
-      type: 'general',
-      title: 'Nouvelle fiche',
-      description: 'Votre praticien vous a envoyé une fiche à lire dans « Mes fiches ».',
-      level: 'info',
-      read: false,
-    }))
+        });
+        const text = [message?.trim(), ficheAttachmentText(resource.title, assignment.id)].filter(Boolean).join('\n\n');
+        const res = await fetch(`/api/consultants/${consultant_id}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+          body: JSON.stringify({ text }),
+        });
+        if (!res.ok) throw new Error(`messages ${res.status}`);
+      } catch (e) {
+        console.error('sendFiche:', consultant_id, e);
+        failed.push(consultant_id);
+      }
+    })
   );
+  return { failed };
 }
 
 // ---------- Blocs du praticien ----------

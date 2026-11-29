@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Linking } from 'react-native';
 import { formatTime } from '../../utils/dates';
 import { colors, spacing, fontSize, borderRadius } from '../../constants/theme';
 
@@ -37,7 +37,7 @@ export function MessageBubble({
             isConsultant ? styles.textConsultant : styles.textPraticien,
           ]}
         >
-          {content}
+          <Linkified text={content} />
         </Text>
       </View>
       <View
@@ -55,7 +55,31 @@ export function MessageBubble({
   );
 }
 
+const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"»])/g;
+
+/** Rend cliquables les liens du message (ex. PDF d'une fiche envoyée par le praticien). */
+function Linkified({ text }: { text: string }) {
+  const parts = text.split(URL_RE);
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? (
+          <Text key={i} style={styles.link} onPress={() => void Linking.openURL(part)} accessibilityRole="link">
+            {part.includes('/api/fiches/partage/') ? 'Ouvrir le PDF de la fiche' : part}
+          </Text>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
+}
+
 const styles = StyleSheet.create({
+  link: {
+    textDecorationLine: 'underline',
+    fontWeight: '600',
+  },
   container: {
     marginVertical: spacing.xs,
     maxWidth: '80%',
