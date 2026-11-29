@@ -8,9 +8,11 @@ import { Button } from '@/components/ui/Button';
 import {
   createConsultantGoal,
   deleteConsultantGoal,
+  getAnamnesisNotes,
   getConsultantGoals,
   updateConsultantGoal,
 } from '@/lib/queries/dossier';
+import type { AnamnesisNote } from '@/lib/types';
 import { calculateObservanceRates } from '@/lib/queries/observance';
 import { OBSERVANCE_CATEGORIES } from '@/lib/journal-constants';
 import { CYCLE_PHASES } from '@/lib/cycle-constants';
@@ -310,7 +312,27 @@ export function SynthesisPanel({ consultant, answers, appointments, plans, weara
   const nextDate = next ? new Date(next.starts_at) : null;
   const weekday = nextDate ? weekdayFmt.format(nextDate) : '';
 
-  const noteText = note.content.trim();
+  // Notes écrites dans l'anamnèse : la plus récente sert si elle est plus récente que la note privée.
+  const [anamNote, setAnamNote] = useState<AnamnesisNote | null>(null);
+  useEffect(() => {
+    let alive = true;
+    getAnamnesisNotes(consultant.id)
+      .then((list) => {
+        if (!alive) return;
+        const latest = [...list].sort((a, b) => (b.updated_at || b.created_at).localeCompare(a.updated_at || a.created_at))[0] ?? null;
+        setAnamNote(latest);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [consultant.id]);
+
+  const privateText = note.content.trim();
+  const anamDate = anamNote ? anamNote.updated_at || anamNote.created_at : null;
+  const useAnam = !!anamNote && (!privateText || (!!anamDate && !!note.updatedAt && anamDate > note.updatedAt));
+  const noteText = useAnam ? anamNote!.content.trim() : privateText;
+  const noteUpdatedAt = useAnam ? anamDate : note.updatedAt;
   const showRing = isPremium && !!ring?.length;
 
   return (
@@ -533,7 +555,7 @@ export function SynthesisPanel({ consultant, answers, appointments, plans, weara
           {noteText ? (
             <>
               <p className="line-clamp-3 whitespace-pre-line rounded-[10px] bg-surface-raised p-3 text-sm leading-relaxed">{noteText}</p>
-              {note.updatedAt ? <span className="text-xs text-stone">Mise à jour le {longFmt.format(new Date(note.updatedAt))}</span> : null}
+              {noteUpdatedAt ? <span className="text-xs text-stone">{useAnam ? 'Note d’anamnèse · ' : ''}Mise à jour le {longFmt.format(new Date(noteUpdatedAt))}</span> : null}
             </>
           ) : (
             <>

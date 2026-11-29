@@ -46,6 +46,7 @@ import { supabase } from '../../lib/supabase';
 import { ResourcePicker } from '../resources/ResourcePicker';
 import { ficheAttachmentText } from '../../lib/fiches/share-link';
 import { LinkifiedText } from '../ui/LinkifiedText';
+import { AnamnesisNotesList } from './record/AnamnesisNotesList';
 import { assignResourceToConsultant } from '../../lib/queries/resources';
 import { GenerateButton } from '../ai/GenerateButton';
 import { MedicalAlertBanner } from '../ai/MedicalAlertBanner';
@@ -3594,6 +3595,9 @@ export function ConsultantTabs({
           consultantId={consultant.id}
           since={[...sortedAppointments].filter((a) => !['cancelled', 'rescheduled'].includes(a.status) && new Date(a.starts_at) <= new Date()).sort((a, b) => b.starts_at.localeCompare(a.starts_at))[0]?.starts_at ?? null}
         />
+      )}
+      {tab === T.tabNotesSeance && (
+        <AnamnesisNotesList consultantId={consultant.id} onOpenAnamnesis={() => setTab(T.tabAnamnese as Tab)} />
       )}
       {tab === T.tabNotesSeance && (
         <Card className={cn(noteEditing ? 'ring-2 ring-sage/20 bg-sage-light/50' : '')}>
