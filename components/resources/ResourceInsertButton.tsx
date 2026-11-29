@@ -6,6 +6,8 @@ import { ResourcePicker } from './ResourcePicker';
 import { assignResourceToConsultant } from '../../lib/queries/resources';
 import type { ResourceCategory } from '../../lib/types';
 import { supabase } from '../../lib/supabase';
+import { ficheAttachmentText } from '../../lib/fiches/share-link';
+import { showToast } from '../ui/Toaster';
 
 const SECTION_TO_CATEGORY_MAP: Record<string, ResourceCategory> = {
   alimentation: 'alimentation',
@@ -64,13 +66,17 @@ export function ResourceInsertButton({
 
   async function handleSelect(resource: { id: string; title: string }) {
     const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user?.id) {
-      await assignResourceToConsultant(resource.id, consultantId, session.user.id, {
-        consultant_plan_id: consultantPlanId,
-        plan_section_key: sectionKey,
-      });
+    const assignment = session?.user?.id
+      ? await assignResourceToConsultant(resource.id, consultantId, session.user.id, {
+          consultant_plan_id: consultantPlanId,
+          plan_section_key: sectionKey,
+        })
+      : null;
+    if (!assignment) {
+      showToast.error('La fiche n’a pas pu être jointe.');
+      return;
     }
-    onInsert(`\u{1F4DA} Fiche jointe : ${resource.title}`);
+    onInsert(ficheAttachmentText(resource.title, assignment.id));
     setPickerOpen(false);
   }
 

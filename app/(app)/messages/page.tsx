@@ -14,6 +14,10 @@ import { mentionsMedication } from '@/lib/messages/medication';
 import { FACE_COLORS, initialsOf } from '@/lib/morning-review/queue';
 import type { Message } from '@/lib/types';
 import { MessagesPageSkeleton } from '@/components/ui/PageSkeletons';
+import { ResourcePicker } from '@/components/resources/ResourcePicker';
+import { LinkifiedText } from '@/components/ui/LinkifiedText';
+import { assignResourceToConsultant } from '@/lib/queries/resources';
+import { ficheAttachmentText } from '@/lib/fiches/share-link';
 
 interface Conversation {
   consultant_id: string;
@@ -68,6 +72,7 @@ function MessagesInner() {
   const [sending, setSending] = useState(false);
   const [query, setQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [ficheOpen, setFicheOpen] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -284,7 +289,7 @@ function MessagesInner() {
                           borderRadius: me ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
                         }}
                       >
-                        {m.text || '—'}
+                        <LinkifiedText text={m.text || '—'} />
                       </div>
                       <span className="text-xs text-stone">{bubbleDate(m.sent_at)}</span>
                     </div>
@@ -323,12 +328,13 @@ function MessagesInner() {
                 className="w-full resize-y rounded-xl border border-divider bg-cream px-3.5 py-3 text-[15px] leading-normal text-charcoal outline-none focus:border-sage"
               />
               <div className="flex flex-wrap items-center gap-2">
-                <Link
-                  href={`/bibliotheque?envoyer=${selectedId}`}
+                <button
+                  type="button"
+                  onClick={() => setFicheOpen(true)}
                   className="inline-flex h-10 items-center rounded-[10px] border border-divider px-3 text-sm text-charcoal hover:border-sage"
                 >
                   Joindre une fiche
-                </Link>
+                </button>
                 <span className="hidden text-xs text-mist sm:inline">Ctrl + Entrée pour envoyer</span>
                 <span className="flex-1" />
                 <button
@@ -342,6 +348,24 @@ function MessagesInner() {
                 </button>
               </div>
             </footer>
+            {ficheOpen && selectedId && (
+              <ResourcePicker
+                onClose={() => setFicheOpen(false)}
+                onSelect={async (resource) => {
+                  const { data: { session } } = await supabase.auth.getSession();
+                  const assignment = session?.user?.id
+                    ? await assignResourceToConsultant(resource.id, selectedId, session.user.id)
+                    : null;
+                  if (!assignment) {
+                    showToast.error('La fiche n’a pas pu être jointe.');
+                    return;
+                  }
+                  const attachment = ficheAttachmentText(resource.title, assignment.id);
+                  setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n${attachment}` : attachment));
+                  setFicheOpen(false);
+                }}
+              />
+            )}
           </>
         )}
       </section>

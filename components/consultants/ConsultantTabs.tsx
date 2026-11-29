@@ -44,6 +44,8 @@ import {
 } from '../../lib/conseillancier';
 import { supabase } from '../../lib/supabase';
 import { ResourcePicker } from '../resources/ResourcePicker';
+import { ficheAttachmentText } from '../../lib/fiches/share-link';
+import { LinkifiedText } from '../ui/LinkifiedText';
 import { assignResourceToConsultant } from '../../lib/queries/resources';
 import { GenerateButton } from '../ai/GenerateButton';
 import { MedicalAlertBanner } from '../ai/MedicalAlertBanner';
@@ -4008,7 +4010,7 @@ export function ConsultantTabs({
                         : 'ml-auto bg-sage text-ink'
                     )}
                   >
-                    <p className="break-words">{message.text || '—'}</p>
+                    <p className="whitespace-pre-wrap break-words"><LinkifiedText text={message.text || '—'} /></p>
                     <p
                       className={cn(
                         'mt-1 text-[11px] opacity-80',
@@ -4050,10 +4052,15 @@ export function ConsultantTabs({
                 <ResourcePicker
                   onSelect={async (resource) => {
                     const { data: { session } } = await supabase.auth.getSession();
-                    if (session?.user?.id) {
-                      await assignResourceToConsultant(resource.id, consultant.id, session.user.id);
+                    const assignment = session?.user?.id
+                      ? await assignResourceToConsultant(resource.id, consultant.id, session.user.id)
+                      : null;
+                    if (!assignment) {
+                      setToast({ title: 'Fiche non jointe', description: 'La fiche n’a pas pu être jointe.', variant: 'error' });
+                      return;
                     }
-                    setMessageText((prev) => prev ? prev + '\n📚 Fiche : ' + resource.title : '📚 Fiche : ' + resource.title);
+                    const attachment = ficheAttachmentText(resource.title, assignment.id);
+                    setMessageText((prev) => (prev ? `${prev}\n${attachment}` : attachment));
                     setMessageResourcePickerOpen(false);
                   }}
                   onClose={() => setMessageResourcePickerOpen(false)}
