@@ -151,7 +151,7 @@ export default function MorningReviewPage() {
   };
 
   const undo = (a: ReviewAction, name: string) =>
-    run(a.id, () => undoReviewAction(a), a.type === 'send_message' ? `Le message reste envoyé. ${name} revient dans la file.` : a.type === 'note_observation' && a.appended ? `Note retirée. ${name} revient dans la file.` : `${name} revient dans la file.`);
+    run(a.id, () => undoReviewAction(a), a.type === 'send_message' ? `Le message reste envoyé. ${name} revient dans la file.` : a.type === 'note_observation' && a.note_id ? `Note retirée. ${name} revient dans la file.` : `${name} revient dans la file.`);
 
   const resetAll = async () => {
     setBusy('all');
@@ -447,7 +447,7 @@ function ReviewCard(props: {
       {props.composing === 'note' ? (
         <div className="flex flex-col gap-2.5">
           <label htmlFor={`note-${id}`} className="flex items-center gap-1.5 text-[13px] text-stone">
-            <span aria-hidden="true">🔒</span> Note privée sur {first}, ajoutée à la suite de vos notes · invisible pour {first}
+            <span aria-hidden="true">🔒</span> Note privée sur {first}, ajoutée à vos notes datées · invisible pour {first}
           </label>
           <textarea
             id={`note-${id}`}

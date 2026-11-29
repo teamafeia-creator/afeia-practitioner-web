@@ -288,7 +288,7 @@ export async function getConsultantById(id: string): Promise<ConsultantWithDetai
     supabase.from('journal_entries').select('*').eq('consultant_id', id).order('date', { ascending: false }).limit(100),
     supabase.from('consultant_anamnesis').select('*').eq('consultant_id', id).maybeSingle(),
     supabase.from('anamnese_instances').select('answers').eq('consultant_id', id).maybeSingle(),
-    supabase.from('practitioner_notes').select('*').eq('consultant_id', id).maybeSingle(),
+    supabase.from('practitioner_notes').select('*').eq('consultant_id', id).order('created_at', { ascending: false }).limit(1),
     supabase.from('messages').select('*').eq('consultant_id', id).order('sent_at', { ascending: true }).limit(100),
     supabase.from('wearable_summaries').select('*').eq('consultant_id', id).order('date', { ascending: false }).limit(50),
     supabase.from('wearable_insights').select('*').eq('consultant_id', id).order('created_at', { ascending: false }).limit(50),
@@ -364,7 +364,8 @@ export async function getConsultantById(id: string): Promise<ConsultantWithDetai
             updated_at: new Date().toISOString()
           } as ConsultantAnamnesis)
         : null),
-    practitioner_note: practitionerNoteResult.data || null,
+    // Dernière note privée (les notes sont datées, plusieurs par consultant)
+    practitioner_note: (practitionerNoteResult.data?.[0] as PractitionerNote | undefined) ?? null,
     journal_entries: journalResult.data || [],
     messages: messagesResult.data || [],
     wearable_summaries: wearableSummariesResult.data || [],
@@ -982,34 +983,3 @@ export async function uploadPractitionerPhoto(file: File): Promise<string> {
   return urlData.publicUrl;
 }
 
-export async function upsertPractitionerNote(
-  consultantId: string,
-  content: string
-): Promise<PractitionerNote | null> {
-  const { data: userData, error: userError } = await supabase.auth.getUser();
-  if (userError || !userData.user) {
-    console.error('Error fetching user:', userError);
-    throw new Error('Veuillez vous reconnecter pour enregistrer la note.');
-  }
-
-  const { data, error } = await supabase
-    .from('practitioner_notes')
-    .upsert(
-      {
-        consultant_id: consultantId,
-        practitioner_id: userData.user.id,
-        content,
-        updated_at: new Date().toISOString()
-      },
-      { onConflict: 'consultant_id,practitioner_id' }
-    )
-    .select()
-    .single();
-
-  if (error) {
-    console.error('Error upserting practitioner note:', error);
-    throw new Error(describeSupabaseError(error));
-  }
-
-  return data;
-}
