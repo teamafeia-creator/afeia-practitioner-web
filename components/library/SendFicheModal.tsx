@@ -10,7 +10,7 @@ import { sendFiche, type SentRow } from '@/lib/queries/library';
 
 type Cons = { id: string; name: string };
 
-/** Envoi d'une fiche à un ou plusieurs consultants, avec un petit mot facultatif. */
+/** Envoi d'une fiche à un ou plusieurs consultants, dans leur messagerie, avec un petit mot facultatif. */
 export function SendFicheModal({
   open,
   onClose,
@@ -65,11 +65,19 @@ export function SendFicheModal({
     }
     setBusy(true);
     try {
-      await sendFiche(practitionerId, resourceId, picked, note.trim() || null);
-      const names = cons.filter((c) => picked.includes(c.id)).map((c) => c.name);
-      showToast.success(`Fiche envoyée à ${names.join(', ')}.`);
-      onSent(picked);
-      onClose();
+      const { failed } = await sendFiche(practitionerId, { id: resourceId, title }, picked, note.trim() || null);
+      const ok = picked.filter((id) => !failed.includes(id));
+      const nameOf = (id: string) => cons.find((c) => c.id === id)?.name ?? 'Consultant';
+      if (ok.length) {
+        showToast.success(`Fiche envoyée à ${ok.map(nameOf).join(', ')}.`);
+        onSent(ok);
+      }
+      if (failed.length) {
+        showToast.error(`La fiche n’a pas pu être envoyée à ${failed.map(nameOf).join(', ')}.`);
+        setPicked(failed);
+      } else {
+        onClose();
+      }
     } catch (e) {
       showToast.error(e instanceof Error ? e.message : 'La fiche n’a pas pu être envoyée.');
     } finally {
@@ -123,7 +131,7 @@ export function SendFicheModal({
             className="resize-y rounded-[10px] border border-divider bg-cream px-3 py-2.5 text-sm leading-normal text-charcoal outline-none placeholder:text-mist focus:border-sage"
           />
         </label>
-        <span className="text-xs text-stone">Elle apparaît dans l’app du consultant, rubrique Mes fiches, avec une notification.</span>
+        <span className="text-xs text-stone">Elle arrive dans sa messagerie, avec votre petit mot et le lien vers le PDF de la fiche.</span>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="h-11 rounded-[10px] border border-divider px-4 text-sm text-charcoal">Annuler</button>
           <button
