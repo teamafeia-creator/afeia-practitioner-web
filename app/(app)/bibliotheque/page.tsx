@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { Toaster, showToast } from '@/components/ui/Toaster';
 import { useRequireAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
@@ -11,7 +11,6 @@ import {
   getAssignmentCounts,
   getFicheFavorites,
   getResourceFavorites,
-  getSentForResource,
   listMyBlocks,
   listResources,
   openResource,
@@ -20,11 +19,9 @@ import {
   toggleBlockFavorite,
   type PractitionerBlock,
   type PractitionerResource,
-  type SentRow,
 } from '@/lib/queries/library';
 import { FORMAT_LABELS, RESOURCE_FORMATS, colorOfTheme, ficheTheme } from '@/lib/library';
 import { BLOCK_SECTION_LABELS, MOTIF_LABELS, type ConsultationMotif } from '@/lib/blocks-types';
-import { SendFicheModal } from '@/components/library/SendFicheModal';
 import { BlocModal } from '@/components/library/BlocModal';
 import { ResourceModal } from '@/components/library/ResourceModal';
 import type { EducationalResource } from '@/lib/types';
@@ -51,7 +48,6 @@ function LibraryInner() {
   const router = useRouter();
   const params = useSearchParams();
   const initialTab = (['fiches', 'blocs', 'ressources'].includes(params.get('onglet') ?? '') ? params.get('onglet') : 'fiches') as Tab;
-  const sendTo = params.get('envoyer');
 
   const [tab, setTab] = useState<Tab>(initialTab);
   const [q, setQ] = useState('');
@@ -66,12 +62,10 @@ function LibraryInner() {
   const [resources, setResources] = useState<PractitionerResource[]>([]);
   const [resFavs, setResFavs] = useState<Set<string>>(new Set());
   const [authorLabel, setAuthorLabel] = useState('');
-  const [sendToName, setSendToName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
   const [blocModal, setBlocModal] = useState<{ open: boolean; block: PractitionerBlock | null }>({ open: false, block: null });
   const [resModal, setResModal] = useState(false);
-  const [sendFor, setSendFor] = useState<{ fiche: Fiche; sent: SentRow[] } | null>(null);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -106,32 +100,14 @@ function LibraryInner() {
     if (isAuthenticated) void load();
   }, [isAuthenticated, load]);
 
-  useEffect(() => {
-    if (!sendTo) return;
-    supabase
-      .from('consultants')
-      .select('name, first_name, last_name')
-      .eq('id', sendTo)
-      .maybeSingle()
-      .then(({ data }) => {
-        const c = data as { name: string | null; first_name: string | null; last_name: string | null } | null;
-        setSendToName(c ? c.name || [c.first_name, c.last_name].filter(Boolean).join(' ') : null);
-      });
-  }, [sendTo]);
-
   const pickTab = (t: Tab) => {
     setTab(t);
     setCat('Tous');
     setQ('');
     setSrc('all');
-    router.replace(`/bibliotheque?onglet=${t}${sendTo ? `&envoyer=${sendTo}` : ''}`, { scroll: false });
+    router.replace(`/bibliotheque?onglet=${t}`, { scroll: false });
   };
 
-  const openSend = async (f: Fiche) => {
-    if (!user) return;
-    const sent = await getSentForResource(user.id, f.id);
-    setSendFor({ fiche: f, sent });
-  };
 
   const term = q.trim().toLowerCase();
   const allMotifsCustom = useMemo(() => Array.from(new Set(blocks.flatMap((b) => b.custom_motifs ?? []))), [blocks]);
@@ -163,7 +139,7 @@ function LibraryInner() {
               });
               if (user) void setFicheFavorite(user.id, f.id, on);
             },
-            onOpen: () => (sendTo ? void openSend(f) : router.push(`/bibliotheque/${f.slug ?? f.id}`)),
+            onOpen: () => router.push(`/bibliotheque/${f.slug ?? f.id}`),
           };
         })
         .filter((c) => !term || c.search.toLowerCase().includes(term))
@@ -251,7 +227,7 @@ function LibraryInner() {
       .filter((c) => !term || c.search.toLowerCase().includes(term))
       .map(({ search: _s, ...c }) => c);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, fiches, blocks, resources, ficheFavs, resFavs, sentCounts, src, term, user, sendTo]);
+  }, [tab, fiches, blocks, resources, ficheFavs, resFavs, sentCounts, src, term, user]);
 
   const catsAvail = ['Tous', ...Array.from(new Set(cards.map((c) => c.cat)))];
   const curCat = catsAvail.includes(cat) ? cat : 'Tous';
@@ -292,14 +268,6 @@ function LibraryInner() {
         </button>
       </section>
 
-      {sendTo && sendToName && tab === 'fiches' && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[#2F5A50] bg-sage-light px-4 py-3 text-sm text-[#CFEFE5]">
-          <span className="flex-1">Choisissez la fiche à envoyer à <strong>{sendToName}</strong>.</span>
-          <button type="button" onClick={() => router.replace('/bibliotheque?onglet=fiches')} aria-label="Ne plus envoyer" className="flex h-8 w-8 items-center justify-center rounded-lg text-[#CFEFE5]">
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
 
       <div role="tablist" aria-label="Type de contenu" className="flex gap-1 overflow-x-auto border-b border-divider">
         {([['fiches', 'Fiches éducatives', fiches.length], ['blocs', 'Blocs conseillancier', blocks.length], ['ressources', 'Ressources', resources.length]] as const).map(([k, l, n]) => {
@@ -450,21 +418,6 @@ function LibraryInner() {
         onClose={() => setResModal(false)}
         onSaved={(r) => setResources((list) => [r, ...list])}
       />
-      {sendFor && (
-        <SendFicheModal
-          open
-          onClose={() => setSendFor(null)}
-          practitionerId={user.id}
-          resourceId={sendFor.fiche.id}
-          title={sendFor.fiche.title}
-          sent={sendFor.sent}
-          preselect={sendTo ? [sendTo] : []}
-          onSent={(ids) => {
-            setSentCounts((m) => ({ ...m, [sendFor.fiche.id]: (m[sendFor.fiche.id] ?? 0) + ids.filter((id) => !sendFor.sent.some((s) => s.consultant_id === id)).length }));
-            if (sendTo) router.push(`/messages?consultant=${sendTo}`);
-          }}
-        />
-      )}
     </div>
   );
 }
