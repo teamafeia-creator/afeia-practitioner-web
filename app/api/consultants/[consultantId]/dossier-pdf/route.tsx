@@ -66,7 +66,7 @@ type DossierPdfData = {
   treatments: { id: string; name: string; dosage?: string | null; prescriber?: string | null; is_active: boolean }[];
   relationships: { id: string; relationship_type: string; label?: string | null; related_consultant?: { name?: string } }[];
   anamnesis: { answers?: Record<string, unknown> } | null;
-  notes: { id: string; content?: string | null; updated_at: string }[];
+  notes: { id: string; content?: string | null; created_at?: string; updated_at: string }[];
 };
 
 function DossierPdfDocument({ data }: { data: DossierPdfData }) {
@@ -261,7 +261,7 @@ function DossierPdfDocument({ data }: { data: DossierPdfData }) {
             </View>
             {notes.slice(0, 5).map((note) => (
               <View key={note.id} style={s.noteBox}>
-                <Text style={{ fontSize: 8, color: COLORS.warmgray, marginBottom: 3 }}>{formatFrenchDate(note.updated_at)}</Text>
+                <Text style={{ fontSize: 8, color: COLORS.warmgray, marginBottom: 3 }}>{formatFrenchDate(note.created_at ?? note.updated_at)}</Text>
                 <Text style={s.noteText}>{note.content || '(vide)'}</Text>
               </View>
             ))}
@@ -336,7 +336,7 @@ export async function GET(
       supabase.from('current_treatments').select('*').eq('consultant_id', consultantId).order('created_at', { ascending: false }),
       supabase.from('consultant_relationships').select('*, related_consultant:consultants!consultant_relationships_related_consultant_id_fkey(id, name)').eq('consultant_id', consultantId),
       supabase.from('consultant_anamnesis').select('*').eq('consultant_id', consultantId).maybeSingle(),
-      supabase.from('practitioner_notes').select('*').eq('consultant_id', consultantId).order('updated_at', { ascending: false }).limit(5),
+      supabase.from('practitioner_notes').select('*').eq('consultant_id', consultantId).order('created_at', { ascending: false }).limit(5),
     ]);
 
     // 4. Build PDF data

@@ -125,7 +125,7 @@ export async function fetchMorningReviewData(): Promise<MorningReviewData> {
       .from('practitioner_notes')
       .select('*')
       .in('consultant_id', consultantIds)
-      .order('updated_at', { ascending: false }),
+      .order('created_at', { ascending: false }),
 
     // Récaps objet connecté préparés les jours prévus par le praticien, encore valides
     supabase
@@ -349,7 +349,7 @@ export async function sendMessageFromReview(
 }
 
 /**
- * Ajoute une ligne datée aux notes privées du praticien, sans écraser ce qui existe.
+ * Ajoute une nouvelle note privée datée (revue du matin).
  */
 export async function saveObservationNote(
   consultantId: string,
@@ -358,37 +358,23 @@ export async function saveObservationNote(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Non authentifie');
 
-  const { data: existing } = await supabase
-    .from('practitioner_notes')
-    .select('content')
-    .eq('consultant_id', consultantId)
-    .eq('practitioner_id', user.id)
-    .maybeSingle();
-
   const text = content.trim();
   if (!text) throw new Error('La note est vide.');
-  const previous = (existing?.content as string | null | undefined)?.trim() ?? '';
-  const merged = previous ? `${previous}\n\n${text}` : text;
 
-  const { error } = await supabase
+  // Notes datées : chaque observation est une nouvelle note.
+  const { data: note, error } = await supabase
     .from('practitioner_notes')
-    .upsert(
-      {
-        consultant_id: consultantId,
-        practitioner_id: user.id,
-        content: merged,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'consultant_id,practitioner_id' }
-    );
+    .insert({ consultant_id: consultantId, practitioner_id: user.id, content: text })
+    .select('id')
+    .single();
 
-  if (error) {
+  if (error || !note) {
     console.error('[revue du matin] note privée', error);
-    throw new Error(`La note n’a pas été enregistrée (${error.message}).`);
+    throw new Error(`La note n’a pas été enregistrée (${error?.message ?? 'erreur inconnue'}).`);
   }
 
   try {
-    return await logReviewAction(user.id, consultantId, 'note_observation', { source: 'morning_review', appended: text });
+    return await logReviewAction(user.id, consultantId, 'note_observation', { source: 'morning_review', appended: text, note_id: note.id });
   } catch {
     throw new Error('La note est enregistrée, mais le consultant n’a pas pu être marqué comme traité. Rechargez la page.');
   }
@@ -405,6 +391,8 @@ export interface ReviewAction {
   created_at: string;
   /** Texte ajouté aux notes privées (pour pouvoir l'annuler). */
   appended?: string | null;
+  /** Note privée créée par l'action (pour pouvoir l'annuler). */
+  note_id?: string | null;
 }
 
 async function logReviewAction(
@@ -463,25 +451,9 @@ export async function undoReviewAction(action: ReviewAction): Promise<void> {
     await unsnoozeConsultant(action.consultant_id);
   }
   // Annuler une note : on retire le texte ajouté s'il est toujours en fin de note.
-  if (action.type === 'note_observation' && action.appended) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const { data: note } = await supabase
-        .from('practitioner_notes')
-        .select('content')
-        .eq('consultant_id', action.consultant_id)
-        .eq('practitioner_id', user.id)
-        .maybeSingle();
-      const current = ((note?.content as string | null) ?? '').trimEnd();
-      if (current.endsWith(action.appended)) {
-        const next = current.slice(0, current.length - action.appended.length).trimEnd();
-        await supabase
-          .from('practitioner_notes')
-          .update({ content: next, updated_at: new Date().toISOString() })
-          .eq('consultant_id', action.consultant_id)
-          .eq('practitioner_id', user.id);
-      }
-    }
+  // Annuler une note : on supprime la note créée par l'action.
+  if (action.type === 'note_observation' && action.note_id) {
+    await supabase.from('practitioner_notes').delete().eq('id', action.note_id);
   }
   const { error } = await supabase.from('practitioner_actions').delete().eq('id', action.id);
   if (error) throw new Error('Erreur lors de l\'annulation');
@@ -512,7 +484,7 @@ export async function fetchReviewActivity(): Promise<{
   const remindCounts: Record<string, number> = {};
   const firstRemind: Record<string, string> = {};
   for (const row of data ?? []) {
-    const r = row as ReviewAction & { metadata?: { source?: string; appended?: string } | null };
+    const r = row as ReviewAction & { metadata?: { source?: string; appended?: string; note_id?: string } | null };
     if (!r.consultant_id) continue;
     if (r.type === 'remind_tomorrow') {
       remindCounts[r.consultant_id] = (remindCounts[r.consultant_id] ?? 0) + 1;
@@ -520,7 +492,7 @@ export async function fetchReviewActivity(): Promise<{
     }
     const fromReview = r.type !== 'send_message' && r.type !== 'note_observation' ? true : r.metadata?.source === 'morning_review';
     if (fromReview && new Date(r.created_at) >= startOfDay) {
-      today.push({ id: r.id, consultant_id: r.consultant_id, type: r.type, created_at: r.created_at, appended: r.metadata?.appended ?? null });
+      today.push({ id: r.id, consultant_id: r.consultant_id, type: r.type, created_at: r.created_at, appended: r.metadata?.appended ?? null, note_id: r.metadata?.note_id ?? null });
     }
   }
   return { today, remindCounts, firstRemind };

@@ -23,7 +23,6 @@ import {
   updateConsultantPlanContent,
   upsertJournalEntry,
   upsertConsultantAnamnesis,
-  upsertPractitionerNote,
   getPractitionerProfile
 } from '../../lib/queries';
 import { ANAMNESIS_SECTIONS } from '../../lib/anamnesis';
@@ -46,7 +45,7 @@ import { supabase } from '../../lib/supabase';
 import { ResourcePicker } from '../resources/ResourcePicker';
 import { ficheAttachmentText } from '../../lib/fiches/share-link';
 import { LinkifiedText } from '../ui/LinkifiedText';
-import { AnamnesisNotesList } from './record/AnamnesisNotesList';
+import { PrivateNotesTimeline } from './record/PrivateNotesTimeline';
 import { assignResourceToConsultant } from '../../lib/queries/resources';
 import { GenerateButton } from '../ai/GenerateButton';
 import { MedicalAlertBanner } from '../ai/MedicalAlertBanner';
@@ -113,6 +112,7 @@ import type {
   ExerciseIntensity,
   CycleProfile,
   CycleEntry,
+  PractitionerNote,
 } from '../../lib/types';
 import { upsertTerrain, updateIrisPhotoAnnotations, deleteIrisPhoto } from '../../lib/queries/terrain';
 import { identifyCycleStarts, getCycleContext, getCycleDay as getCycleDayUtil, getCyclePhaseForDay } from '../../lib/cycle-utils';
@@ -602,9 +602,9 @@ export function ConsultantTabs({
   const [observanceStats, setObservanceStats] = useState<ObservanceItemStat[]>([]);
   const [transitHistory, setTransitHistory] = useState<Array<{ date: string; bristol_type: number }>>([]);
   const [indicatorSaving, setIndicatorSaving] = useState(false);
-  const [noteEditing, setNoteEditing] = useState(false);
-  const [noteSaving, setNoteSaving] = useState(false);
-  const [noteContent, setNoteContent] = useState(consultant.practitioner_note?.content ?? '');
+  // Notes privées datées : dernière note (carte Synthèse) et texte proposé (conclusion du questionnaire)
+  const [latestNote, setLatestNote] = useState<PractitionerNote | null>(consultant.practitioner_note ?? null);
+  const [notePrefill, setNotePrefill] = useState<{ text: string; key: string } | null>(null);
   const [plans, setPlans] = useState<ConsultantPlan[]>(consultant.consultant_plans ?? []);
   const [activePlanId, setActivePlanId] = useState<string | null>(
     consultant.consultant_plans?.[0]?.id ?? null
@@ -828,10 +828,6 @@ export function ConsultantTabs({
     () => flattenAnamnesisAnswers(consultantState.consultant_anamnesis?.answers),
     [consultantState.consultant_anamnesis]
   );
-  const initialNote = useMemo(
-    () => consultantState.practitioner_note?.content ?? '',
-    [consultantState.practitioner_note]
-  );
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === activePlanId) ?? plans[0] ?? null,
     [activePlanId, plans]
@@ -884,9 +880,6 @@ export function ConsultantTabs({
     return !areJournalEntriesEqual(journalForm, initialJournal);
   }, [journalForm, initialJournal]);
 
-  const isNoteDirty = useMemo(() => {
-    return noteContent.trim() !== initialNote.trim();
-  }, [noteContent, initialNote]);
 
   const isPlanDirty = useMemo(() => {
     return (
@@ -959,7 +952,7 @@ export function ConsultantTabs({
     });
     setMessages(consultant.messages ?? []);
     setAnamnesisAnswers(flattenAnamnesisAnswers(consultant.consultant_anamnesis?.answers));
-    setNoteContent(consultant.practitioner_note?.content ?? '');
+    setLatestNote(consultant.practitioner_note ?? null);
     setJournalForm(buildJournalForm(consultant.journal_entries?.[0]));
     setAppointments(consultant.appointments ?? []);
     setPlans(consultant.consultant_plans ?? []);
@@ -977,7 +970,6 @@ export function ConsultantTabs({
     setProfileEditing(false);
     setAnamnesisEditing(false);
     setJournalEditing(false);
-    setNoteEditing(false);
   }, [consultant]);
 
   // Load transit history and observance summary
@@ -1010,17 +1002,6 @@ export function ConsultantTabs({
   // ligne préremplie ajoutée à la fin, enregistrée seulement si le praticien enregistre
   const conclusionFor = searchParams.get('conclusion');
   const conclusionApplied = useRef<string | null>(null);
-  const [noteFocusPending, setNoteFocusPending] = useState(false);
-  // Curseur à la fin du champ, une fois le champ affiché
-  useEffect(() => {
-    if (!noteFocusPending || !noteEditing || tab !== T.tabNotesSeance) return;
-    const field = document.getElementById('practitioner-note-field') as HTMLTextAreaElement | null;
-    if (!field) return;
-    setNoteFocusPending(false);
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-    field.scrollTop = field.scrollHeight;
-  }, [noteFocusPending, noteEditing, tab, noteContent]);
   useEffect(() => {
     if (!conclusionFor || conclusionApplied.current === conclusionFor) return;
     conclusionApplied.current = conclusionFor;
@@ -1031,13 +1012,7 @@ export function ConsultantTabs({
       );
       const line = `Conclusion du questionnaire préliminaire du ${date} : `;
       setTab(T.tabNotesSeance as Tab);
-      setNoteEditing(true);
-      setNoteContent((prev) => {
-        if (prev.includes(line.trim())) return prev;
-        const base = prev.replace(/\s+$/, '');
-        return base ? `${base}\n\n${line}` : line;
-      });
-      setNoteFocusPending(true);
+      setNotePrefill({ text: line, key: `${conclusionFor}-${Date.now()}` });
       // Paramètre retiré de l'URL, ?tab= conservé
       const next = new URLSearchParams(window.location.search);
       next.delete('conclusion');
@@ -1440,30 +1415,7 @@ export function ConsultantTabs({
     setToast({ title: 'Rappel envoyé', description: `${recordFirstName} le retrouve dans sa messagerie.`, variant: 'success' });
   }
 
-  async function handleSaveNote() {
-    setNoteSaving(true);
-    try {
-      const saved = await upsertPractitionerNote(consultant.id, noteContent.trim());
-      if (!saved) {
-        throw new Error('Impossible d’enregistrer la note.');
-      }
-      setConsultantState((prev) => ({ ...prev, practitioner_note: saved }));
-      setNoteEditing(false);
-      setToast({
-        title: 'Note enregistrée',
-        description: 'La note privée est à jour.',
-        variant: 'success'
-      });
-    } catch (error) {
-      setToast({
-        title: 'Erreur de sauvegarde',
-        description: error instanceof Error ? error.message : 'Impossible d’enregistrer la note.',
-        variant: 'error'
-      });
-    } finally {
-      setNoteSaving(false);
-    }
-  }
+
 
   async function handleCreatePlan(
     basePlan: ConsultantPlan | null,
@@ -2011,7 +1963,7 @@ export function ConsultantTabs({
             wearable={wearableSummaries}
             isPremium={isPremium}
             cycle={cycleContext ? { phase: cycleContext.phase, cycleDay: cycleContext.cycleDay } : null}
-            note={{ content: noteContent, updatedAt: consultantState.practitioner_note?.updated_at ?? null }}
+            note={{ content: latestNote?.content ?? '', updatedAt: latestNote?.created_at ?? null }}
             onOpen={openRecordTarget}
           />
           <h2 className="pt-4 text-[17px] font-semibold">Coordonnées et informations</h2>
@@ -3597,73 +3549,13 @@ export function ConsultantTabs({
         />
       )}
       {tab === T.tabNotesSeance && (
-        <AnamnesisNotesList consultantId={consultant.id} onOpenAnamnesis={() => setTab(T.tabAnamnese as Tab)} />
-      )}
-      {tab === T.tabNotesSeance && (
-        <Card className={cn(noteEditing ? 'ring-2 ring-sage/20 bg-sage-light/50' : '')}>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold">Notes privées de consultation</h3>
-              {!noteEditing ? (
-                <Button variant="secondary" onClick={() => setNoteEditing(true)}>
-                  Modifier
-                </Button>
-              ) : null}
-            </div>
-            {noteEditing ? <EditBanner label="Enregistrez vos notes confidentielles." /> : null}
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-start gap-3 rounded-lg bg-surface/60 p-4 text-sm text-charcoal border border-divider">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sage-light flex-shrink-0">
-                <svg className="w-4 h-4 text-sage" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-                </svg>
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-charcoal">Notes privées</p>
-                <p className="mt-1 text-xs text-stone">
-                  Visibles uniquement par le praticien. Non partagées avec le consultant.
-                </p>
-              </div>
-            </div>
-            {noteEditing ? (
-              <Textarea
-                id="practitioner-note-field"
-                aria-label="Notes privées"
-                value={noteContent}
-                onChange={(event) => setNoteContent(event.target.value)}
-                placeholder="Renseignez vos observations confidentielles..."
-                rows={6}
-              />
-            ) : (
-              <div className="rounded-lg bg-surface/60 p-4 text-sm border border-divider whitespace-pre-line">
-                {renderValue(noteContent)}
-              </div>
-            )}
-            {noteEditing ? (
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="primary"
-                  onClick={handleSaveNote}
-                  loading={noteSaving}
-                  disabled={!isNoteDirty || noteSaving}
-                >
-                  Enregistrer
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setNoteContent(initialNote);
-                    setNoteEditing(false);
-                  }}
-                  disabled={noteSaving}
-                >
-                  Annuler
-                </Button>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
+        <PrivateNotesTimeline
+          consultantId={consultant.id}
+          firstName={recordFirstName}
+          onOpenAnamnesis={() => setTab(T.tabAnamnese as Tab)}
+          onLatestChange={setLatestNote}
+          prefill={notePrefill}
+        />
       )}
 
       {tab === T.tabConseillancier && (
